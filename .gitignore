@@ -1,0 +1,6 @@
+*.img
+*.tar.gz
+build/
+out/
+devices/
+TRADEMARK.md
