@@ -1,0 +1,53 @@
+# Base Fedora ARM64 minimal
+FROM docker.io/library/fedora:latest
+
+LABEL org.opencontainers.image.title="Nipa Rootfs"
+LABEL org.opencontainers.image.description="Minimal headless Fedora aarch64 mini server rootfs"
+LABEL org.opencontainers.image.licenses="GPL-3.0-or-later"
+
+RUN dnf install -y --setopt=install_weak_deps=False \
+    systemd \
+    systemd-resolved \
+    zram-generator \
+    dbus-daemon \
+    openssh-server \
+    NetworkManager \
+    NetworkManager-tui \
+    iproute \
+    curl \
+    ca-certificates \
+    podman \
+    crun \
+    conmon \
+    fuse-overlayfs \
+    bash \
+    coreutils \
+    sudo \
+    procps-ng \
+    btop \
+    nano \
+    tar \
+    gzip \
+    findutils \
+    fastfetch \
+    && dnf clean all \
+    && rm -rf /var/cache/dnf
+
+COPY overlay/ /
+
+RUN chmod +x /usr/local/bin/nipa-usb-gadget.sh
+
+RUN systemctl enable \
+    sshd.service \
+    NetworkManager.service \
+    systemd-resolved.service \
+    nipa-usb-gadget.service
+
+RUN useradd -m -s /bin/bash -G wheel nipa \
+    && echo "nipa:nipa" | chpasswd
+
+RUN truncate -s 0 /etc/machine-id
+
+RUN echo "nipa" > /etc/hostname
+
+CMD ["/sbin/init"]

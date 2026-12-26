@@ -1,0 +1,14 @@
+[Unit]
+Description=Nipa USB Gadget Networking (ECM)
+DefaultDependencies=no
+After=local-fs.target sys-kernel-config.mount
+Wants=sys-kernel-config.mount
+Before=network-pre.target sshd.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/bin/nipa-usb-gadget.sh
+RemainAfterExit=yes
+
+[Install]
+WantedBy=multi-user.target

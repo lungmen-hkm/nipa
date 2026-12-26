@@ -1,5 +1,7 @@
 # Nipa
 
+<img src="assets/logo.png" alt="logo" width="150">
+
 Nipa is an educational project for building a minimal, headless ARM64 server
 on a repurposed mobile device. The project aims to show how a small,
 self-contained Linux userspace can be assembled and run on ARM64 hardware

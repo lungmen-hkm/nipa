@@ -1,6 +1,12 @@
 *.img
 *.tar.gz
+
+
 build/
 out/
 devices/
+work/
+
+
 TRADEMARK.md
+NOTICE
