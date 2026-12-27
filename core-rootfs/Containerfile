@@ -6,6 +6,7 @@ LABEL org.opencontainers.image.description="Minimal headless Fedora aarch64 mini
 LABEL org.opencontainers.image.licenses="GPL-3.0-or-later"
 
 RUN dnf install -y --setopt=install_weak_deps=False \
+                   --setopt=tsflags=nodocs \
     systemd \
     systemd-resolved \
     zram-generator \
