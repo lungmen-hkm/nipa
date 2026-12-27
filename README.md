@@ -15,6 +15,13 @@ boot, and headless system administration.
 
 If you are trying to get a desktop experience using Linux on mobile devices, try [Nura](https://nura.eco) instead.
 
+## What does NIPA stand for?
+
+Depends on the condition (and whether it boots):
+- **When it works:** **N**ative **I**mage for **P**ortable **A**RM64
+- **When it breaks:** **N**ot **I**nstalled **P**roperly, **A**gain
+- **When someone asks "is it stable?:** **N**ever **I**n **P**roduction, **A**migo
+
 ## Disclaimer
 
 Nipa is an independent, community-driven educational effort.
