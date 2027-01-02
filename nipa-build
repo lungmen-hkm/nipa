@@ -36,11 +36,12 @@ Examples:
   ./nipa-build xiaomi/whyred
 
 Options:
-  --config FILE    Inject zero-touch nipa.conf/nipa.yaml into the rootfs
-  --rebuild-core   Force podman build --no-cache for ${IMAGE_TAG}
-  --skip-kernel    Skip kernel/initramfs installation
-  --run            Boot the built image in QEMU (qemu/virt only)
-  -h, --help       Show this help
+  --config FILE         Inject zero-touch nipa.conf/nipa.yaml into the rootfs
+  --data-archive FILE   Import a legacy data archive into store data/legacy-root/
+  --rebuild-core        Force podman build --no-cache for ${IMAGE_TAG}
+  --skip-kernel         Skip kernel/initramfs installation
+  --run                 Boot the built image in QEMU (qemu/virt only)
+  -h, --help            Show this help
 EOF
 }
 
@@ -73,10 +74,12 @@ REBUILD_CORE=0
 SKIP_KERNEL=0
 RUN_QEMU=0
 CONFIG_FILE=""
+DATA_ARCHIVE=""
 
 while [[ $# -gt 0 ]]; do
     case "$1" in
         --config)       CONFIG_FILE="${2:?--config requires a file}"; shift ;;
+        --data-archive) DATA_ARCHIVE="${2:?--data-archive requires a file}"; shift ;;
         --rebuild-core) REBUILD_CORE=1 ;;
         --skip-kernel)  SKIP_KERNEL=1 ;;
         --run)          RUN_QEMU=1 ;;
@@ -85,6 +88,10 @@ while [[ $# -gt 0 ]]; do
     esac
     shift
 done
+
+if [[ -n "$DATA_ARCHIVE" && ! -f "$DATA_ARCHIVE" ]]; then
+    die "--data-archive file not found: $DATA_ARCHIVE"
+fi
 
 DEVICE_DIR="${REPO_ROOT}/devices/${TARGET}"
 [[ -f "${DEVICE_DIR}/device.conf" ]] || die "Missing ${DEVICE_DIR}/device.conf"
@@ -149,6 +156,7 @@ if [[ -d "${DEVICE_DIR}/firmware" ]]; then
     mkdir -p "${STAGE_DIR}/usr/lib/firmware"
     find "${DEVICE_DIR}/firmware" -mindepth 1 -maxdepth 1 ! -name 'README.md' \
         -exec cp -a --no-preserve=ownership {} "${STAGE_DIR}/usr/lib/firmware/" \;
+    userns_run chown -R 0:0 "${STAGE_DIR}/usr/lib/firmware"
 fi
 if [[ -f "${STAGE_DIR}/usr/local/bin/nipa-usb-gadget.sh" ]]; then
     chmod 0755 "${STAGE_DIR}/usr/local/bin/nipa-usb-gadget.sh"
@@ -270,7 +278,8 @@ rm -rf "${STAGE_DIR}/usr/share/doc/"* "${STAGE_DIR}/usr/share/man/"* "${STAGE_DI
 # --- Step 7: Create rootfs image ---
 if [[ "${NIPA_IMMUTABLE_ROOTFS:-0}" == "1" ]]; then
     log "Building immutable rootfs + file-level Virtual A/B store..."
-    "${REPO_ROOT}/scripts/nipa-mkimmutable.sh" \
+    NIPA_STORE_DATA_ARCHIVE="$DATA_ARCHIVE" \
+        "${REPO_ROOT}/scripts/nipa-mkimmutable.sh" \
         "$STAGE_DIR" "$WORK_DIR" \
         "${NIPA_ROOTFS_FORMAT:-squashfs}" \
         "${NIPA_STORE_SIZE:-${ROOTFS_SIZE:-4G}}"

@@ -60,6 +60,29 @@ boot_attempts=0
 max_attempts=3
 EOF
 mkdir -p "${STORE_STAGE}/data"
+if [[ -n "${NIPA_STORE_DATA_ARCHIVE:-}" ]]; then
+    [[ -f "${NIPA_STORE_DATA_ARCHIVE}" ]] || \
+        die "data archive not found: ${NIPA_STORE_DATA_ARCHIVE}"
+    log "Importing legacy data archive into store data/legacy-root/..."
+    mkdir -p "${STORE_STAGE}/data/legacy-root"
+    case "${NIPA_STORE_DATA_ARCHIVE}" in
+        *.zst)
+            command -v zstd >/dev/null 2>&1 || die "zstd not found for .zst archive"
+            zstd -dc "${NIPA_STORE_DATA_ARCHIVE}" | \
+                userns_run tar --numeric-owner -xpf - \
+                -C "${STORE_STAGE}/data/legacy-root"
+            ;;
+        *.gz|*.tgz)
+            gzip -dc "${NIPA_STORE_DATA_ARCHIVE}" | \
+                userns_run tar --numeric-owner -xpf - \
+                -C "${STORE_STAGE}/data/legacy-root"
+            ;;
+        *)
+            userns_run tar --numeric-owner -xpf "${NIPA_STORE_DATA_ARCHIVE}" \
+                -C "${STORE_STAGE}/data/legacy-root"
+            ;;
+    esac
+fi
 
 STORE_IMG="${WORK_DIR}/nipa-data.img"
 rm -f "$STORE_IMG"

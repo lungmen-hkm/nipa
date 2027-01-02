@@ -1,0 +1,14 @@
+[Unit]
+Description=Expand Nipa data store to fill userdata partition
+ConditionPathExists=/var/lib/nipa/store/boot.state
+After=local-fs.target
+Before=sshd.service NetworkManager.service nipa-ssh-hostkeys.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/nipa-grow-store.sh
+RemainAfterExit=yes
+TimeoutStartSec=120
+
+[Install]
+WantedBy=multi-user.target

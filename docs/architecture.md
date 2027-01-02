@@ -9,7 +9,8 @@ self-healing mainline Linux server appliance.
 - **Mainline-first:** CPU, PMIC/charging, Wi-Fi, USB-OTG and USB networking on
   mainline kernels.
 - **Zero-bloat surface:** no UI, camera, audio, binder, or vendor cloud stack.
-- **Crash-safe storage:** immutable read-only rootfs + compressed zram overlay.
+- **Crash-safe storage:** immutable read-only rootfs + compressed zram overlay
+  and zram swap.
 - **Recoverable updates:** file-level Virtual A/B slots inside the userdata
   store, with health-check based auto-rollback.
 - **Zero-touch provisioning:** one declarative `nipa.conf` drives Wi-Fi, SSH
@@ -31,6 +32,7 @@ CONFIG_EROFS_FS_ZIP=y
 CONFIG_OVERLAY_FS=y
 CONFIG_ZRAM=y
 CONFIG_ZSMALLOC=y
+CONFIG_SWAP=y
 CONFIG_CRYPTO_LZ4=y
 CONFIG_CRYPTO_ZSTD=y
 ```
@@ -55,13 +57,29 @@ The Nipa initramfs (`devices/xiaomi/whyred/initramfs/init`) implements:
 5. Mounts the overlayfs merged root; bind-mounts persistent `/data` from the
    store's `data/` directory and exposes the store read-write at
    `/var/lib/nipa/store` for slot management and health confirmation.
+   When a migration archive is present, it restores legacy `/etc/machine-id`
+   and SSH host keys per boot and bind-mounts legacy `home/nipa`,
+   `var/lib/containers` and `cosmos-storage` from `/data/legacy-root/`.
+   On a fresh install, `/home/nipa` is seeded and bound from
+   `/data/home/nipa`, and rootful container storage from
+   `/data/var/lib/containers`.
 6. Installs/refreshes required systemd units, radio helpers and firmware
    payloads, then `switch_root`s into systemd.
 7. Backward-compatible fallbacks still support direct ext4 `LABEL=nipa-root`
    and the older userdata image-file layout.
 
 Runtime changes live only in zram; `/data` persists across reboots; the
-immutable baseline always stays clean after reboot.
+immutable baseline always stays clean after reboot. `zram0` is dedicated to the
+128 MiB overlay upper; `zram-generator` creates `zram1` as compressed swap
+(half of RAM, capped at 2 GiB, LZ4) via
+`/etc/systemd/zram-generator.conf`.
+
+On whyred, the flashable `nipa-data` store is built as a 3 GiB bootstrap image
+because fastboot's sparse writer drops chunks past 4 GiB of expanded offsets.
+`nipa-grow-store.service` runs `nipa-grow-store.sh` on boot, which uses
+`resize2fs` to grow the mounted ext4 filesystem online to the full `userdata`
+partition (~51.4 GiB) while adding the corresponding inode capacity. The
+operation is idempotent and leaves `/data` intact on subsequent boots.
 
 ### Builder
 
@@ -70,7 +88,7 @@ immutable baseline always stays clean after reboot.
 ```
 NIPA_IMMUTABLE_ROOTFS="1"
 NIPA_ROOTFS_FORMAT="squashfs"   # or "erofs" (requires EROFS_FS=y in the kernel)
-NIPA_STORE_SIZE="51G"
+NIPA_STORE_SIZE="3G"            # whyred bootstrap; grows to full userdata on boot
 ```
 
 and calls `scripts/nipa-mkimmutable.sh`, producing:
@@ -83,6 +101,11 @@ and calls `scripts/nipa-mkimmutable.sh`, producing:
   - `boot.state` (`active_slot`, `fallback_slot`, `boot_attempts`,
     `max_attempts`)
   - `data/` persistent directory
+
+`nipa-build xiaomi/whyred --data-archive backup.tar.zst` extracts a legacy data
+archive into `data/legacy-root/` while creating the store image. See
+[docs/flashing-whyred.md](flashing-whyred.md) for the complete backup,
+migration, flashing, verification and rollback procedure.
 
 Requires `squashfs-tools` (`mksquashfs`) or `erofs-utils` (`mkfs.erofs`) on the
 build host.
@@ -142,6 +165,10 @@ sudo nipa slot rollback
   `10.15.19.1/24`.
 
 ## 5. Power and battery safety
+
+`nipa-ssh-hostkeys.service` runs `/usr/local/sbin/nipa-ssh-hostkeys.sh` before
+`sshd` and keeps generated SSH host keys in `/data/etc/ssh/` across immutable
+rootfs reboots.
 
 `nipa-powerd.service` runs `/usr/local/sbin/nipa-powerd.sh`, configured by
 `/etc/nipa/power.conf`:
@@ -226,11 +253,17 @@ core-rootfs/overlay/usr/local/bin/nipa
 core-rootfs/overlay/usr/local/bin/nipa-usb-gadget.sh
 core-rootfs/overlay/usr/local/sbin/nipa-watchdog.sh
 core-rootfs/overlay/usr/local/sbin/nipa-powerd.sh
-core-rootfs/overlay/etc/nipa/{version,maintainer,power.conf,usb.conf}
-core-rootfs/overlay/etc/systemd/system/{nipa-watchdog,nipa-powerd}.service
+core-rootfs/overlay/usr/local/sbin/nipa-ssh-hostkeys.sh
+core-rootfs/overlay/usr/local/sbin/nipa-grow-store.sh
+core-rootfs/overlay/etc/nipa/{maintainer,power.conf,usb.conf}
+core-rootfs/overlay/etc/systemd/system/{nipa-watchdog,nipa-powerd,nipa-ssh-hostkeys,nipa-grow-store}.service
 core-rootfs/overlay/etc/systemd/resolved.conf.d/nipa.conf
 scripts/nipa-mkimmutable.sh
 scripts/nipa-config-inject.py
+scripts/nipa-whyred-backup.sh
+scripts/nipa-whyred-make-sparse.sh
+scripts/nipa-whyred-release.sh
+docs/flashing-whyred.md
 nipa.conf.example
 devices/xiaomi/whyred/initramfs/init
 ```

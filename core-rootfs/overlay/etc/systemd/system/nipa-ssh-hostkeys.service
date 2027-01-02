@@ -1,0 +1,13 @@
+[Unit]
+Description=Persist Nipa SSH host keys on /data
+ConditionPathIsDirectory=/data
+Before=sshd.service
+After=local-fs.target sshd-keygen.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/nipa-ssh-hostkeys.sh
+RemainAfterExit=yes
+
+[Install]
+WantedBy=multi-user.target

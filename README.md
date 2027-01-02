@@ -24,14 +24,16 @@ Depends on the condition (and whether it boots):
 
 ## Architecture & CLI
 Nipa is an immutable, headless mainline appliance platform:
-- Immutable read-only rootfs (squashfs zstd / erofs) with a 128 MiB LZ4 zram overlayfs upper.
+- Immutable read-only rootfs (squashfs zstd / erofs) with a 128 MiB LZ4 zram overlayfs upper and compressed zram swap on zram1.
 - File-level Virtual A/B rootfs slots inside the userdata store, with boot-health auto-rollback.
 - Zero-config USB gadget identity (unique MAC/hostname/subnet + IPv6 link-local/mDNS).
 - `nipa-powerd` battery charge limiting and critical power safety.
 - Declarative zero-touch provisioning from `nipa.conf` (`nipa.conf.example`).
 - Custom `nipa` CLI: `nipa -a` shows the logo, version, device, maintainer and live system status; `nipa slot|power|status|info|health` manage the appliance.
 
-See [docs/architecture.md](docs/architecture.md) for the full implementation guide.
+See [docs/architecture.md](docs/architecture.md) for the full implementation guide
+and [docs/flashing-whyred.md](docs/flashing-whyred.md) for the whyred backup,
+data migration and fastboot flashing procedure.
 
 ## Disclaimer
 

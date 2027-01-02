@@ -1,3 +1,15 @@
+# Build-time generated /etc/hostname. It cannot be written in a RUN layer
+# because Podman bind-mounts /etc/hostname inside the build container.
+FROM docker.io/library/fedora:latest AS meta
+
+ARG HOSTNAME
+
+RUN [ -n "${HOSTNAME:-}" ] || { echo "missing HOSTNAME build arg" >&2; exit 1; }; \
+    mkdir -p /meta/etc; \
+    printf '%s\n' "$HOSTNAME" > /meta/etc/hostname; \
+    chown root:root /meta/etc/hostname; \
+    chmod 0644 /meta/etc/hostname
+
 # Base Fedora ARM64 minimal
 FROM docker.io/library/fedora:latest
 
@@ -22,10 +34,15 @@ RUN dnf install -y --setopt=install_weak_deps=False \
     systemd-udev \
     systemd-resolved \
     zram-generator \
+    e2fsprogs \
     dbus-daemon \
     openssh-server \
     NetworkManager \
     NetworkManager-tui \
+    NetworkManager-wifi \
+    wpa_supplicant \
+    iw \
+    wireless-regdb \
     iproute \
     curl \
     ca-certificates \
@@ -58,7 +75,7 @@ RUN [ -n "${NAME:-}" ] && [ -n "${ID:-}" ] && [ -n "${ID_LIKE:-}" ] && \
     [ -n "${BUILD_ID:-}" ] && [ -n "${HOME_URL:-}" ] && \
     [ -n "${ANSI_COLOR:-}" ] && [ -n "${HOSTNAME:-}" ] || \
         { echo "missing release.env build args" >&2; exit 1; }; \
-    rm -f /etc/os-release /etc/system-release /etc/issue /etc/hostname \
+    rm -f /etc/os-release /etc/system-release /etc/issue \
           /etc/nipa/version /etc/nipa/maintainer; \
     mkdir -p /usr/lib /etc/nipa; \
     printf 'NAME="%s"\nID=%s\nID_LIKE=%s\nVERSION="%s (%s)"\nVERSION_ID="%s"\nVERSION_CODENAME="%s"\nPRETTY_NAME="%s %s"\nBUILD_ID="%s"\nANSI_COLOR="%s"\nHOME_URL="%s"\n' \
@@ -69,13 +86,12 @@ RUN [ -n "${NAME:-}" ] && [ -n "${ID:-}" ] && [ -n "${ID_LIKE:-}" ] && \
         "$BUILD_ID" "$ANSI_COLOR" "$HOME_URL" > /usr/lib/os-release; \
     printf '%s %s (%s)\n' "$NAME" "$RELEASE_VER" "$CODENAME" > /etc/system-release; \
     printf '%s %s (%s) \\l\n' "$NAME" "$RELEASE_VER" "$CODENAME" > /etc/issue; \
-    printf '%s\n' "$HOSTNAME" > /etc/hostname; \
     printf '%s\n' "$RELEASE_VER" > /etc/nipa/version; \
     ln -s /usr/lib/os-release /etc/os-release; \
     chown root:root /usr/lib/os-release /etc/system-release /etc/issue \
-        /etc/hostname /etc/nipa/version; \
+        /etc/nipa/version; \
     chmod 0644 /usr/lib/os-release /etc/system-release /etc/issue \
-        /etc/hostname /etc/nipa/version; \
+        /etc/nipa/version; \
     chown -h root:root /etc/os-release; \
     [ -L /etc/os-release ] && [ "$(readlink /etc/os-release)" = "/usr/lib/os-release" ]
 
@@ -83,13 +99,16 @@ RUN chmod +x \
     /usr/local/bin/nipa \
     /usr/local/bin/nipa-usb-gadget.sh \
     /usr/local/sbin/nipa-watchdog.sh \
-    /usr/local/sbin/nipa-powerd.sh
+    /usr/local/sbin/nipa-powerd.sh \
+    /usr/local/sbin/nipa-grow-store.sh
 
 RUN systemctl enable \
     sshd.service \
     NetworkManager.service \
     systemd-resolved.service \
     nipa-usb-gadget.service \
+    nipa-ssh-hostkeys.service \
+    nipa-grow-store.service \
     nipa-watchdog.service \
     nipa-powerd.service
 
@@ -97,5 +116,8 @@ RUN useradd -m -s /bin/bash -G wheel nipa \
     && echo "nipa:nipa" | chpasswd
 
 RUN truncate -s 0 /etc/machine-id
+
+# Commit the generated hostname after all RUN steps (it is bind-mounted in RUN).
+COPY --from=meta /meta/etc/hostname /etc/hostname
 
 CMD ["/sbin/init"]
