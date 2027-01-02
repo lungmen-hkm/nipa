@@ -30,8 +30,15 @@ read_value() {
     printf '%s' "$fallback"
 }
 
-get_version() { read_value "$VERSION_FILE" "0.2.0"; }
-get_maintainer() { read_value "$MAINTAINER_FILE" "lungmen-hkm <luqmannurhakim684@gmail.com>"; }
+get_version() {
+    local v
+    v="$(read_value "$VERSION_FILE" "")"
+    if [[ -z "$v" && -r /usr/lib/os-release ]]; then
+        v="$(. /usr/lib/os-release; printf '%s' "${VERSION_ID:-}")"
+    fi
+    printf '%s' "${v:-unknown}"
+}
+get_maintainer() { read_value "$MAINTAINER_FILE" "unknown"; }
 
 get_device() {
     local d=""
@@ -205,7 +212,7 @@ show_banner() {
 
 usage() {
     cat <<EOF
-Nipa ${VERSION:-0.2.0} - Native Image for Portable ARM64
+Nipa $(get_version) - Native Image for Portable ARM64
 
 Usage:
   nipa --version | -v | -a | --about   Show logo, version, device and system banner

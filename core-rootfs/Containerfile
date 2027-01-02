@@ -1,6 +1,17 @@
 # Base Fedora ARM64 minimal
 FROM docker.io/library/fedora:latest
 
+# Release identity comes from the repo-root release.env via build args.
+ARG NAME
+ARG ID
+ARG ID_LIKE
+ARG RELEASE_VER
+ARG CODENAME
+ARG BUILD_ID
+ARG HOME_URL
+ARG ANSI_COLOR
+ARG HOSTNAME
+
 LABEL org.opencontainers.image.title="Nipa Rootfs"
 LABEL org.opencontainers.image.description="Minimal headless Fedora aarch64 mini server rootfs"
 LABEL org.opencontainers.image.licenses="GPL-3.0-or-later"
@@ -41,6 +52,33 @@ RUN dnf install -y --setopt=install_weak_deps=False \
 
 COPY overlay/ /
 
+# Generate all release identity files from the build args (release.env).
+RUN [ -n "${NAME:-}" ] && [ -n "${ID:-}" ] && [ -n "${ID_LIKE:-}" ] && \
+    [ -n "${RELEASE_VER:-}" ] && [ -n "${CODENAME:-}" ] && \
+    [ -n "${BUILD_ID:-}" ] && [ -n "${HOME_URL:-}" ] && \
+    [ -n "${ANSI_COLOR:-}" ] && [ -n "${HOSTNAME:-}" ] || \
+        { echo "missing release.env build args" >&2; exit 1; }; \
+    rm -f /etc/os-release /etc/system-release /etc/issue /etc/hostname \
+          /etc/nipa/version /etc/nipa/maintainer; \
+    mkdir -p /usr/lib /etc/nipa; \
+    printf 'NAME="%s"\nID=%s\nID_LIKE=%s\nVERSION="%s (%s)"\nVERSION_ID="%s"\nVERSION_CODENAME="%s"\nPRETTY_NAME="%s %s"\nBUILD_ID="%s"\nANSI_COLOR="%s"\nHOME_URL="%s"\n' \
+        "$NAME" "$ID" "$ID_LIKE" \
+        "$RELEASE_VER" "$CODENAME" \
+        "$RELEASE_VER" "$CODENAME" \
+        "$NAME" "$RELEASE_VER" \
+        "$BUILD_ID" "$ANSI_COLOR" "$HOME_URL" > /usr/lib/os-release; \
+    printf '%s %s (%s)\n' "$NAME" "$RELEASE_VER" "$CODENAME" > /etc/system-release; \
+    printf '%s %s (%s) \\l\n' "$NAME" "$RELEASE_VER" "$CODENAME" > /etc/issue; \
+    printf '%s\n' "$HOSTNAME" > /etc/hostname; \
+    printf '%s\n' "$RELEASE_VER" > /etc/nipa/version; \
+    ln -s /usr/lib/os-release /etc/os-release; \
+    chown root:root /usr/lib/os-release /etc/system-release /etc/issue \
+        /etc/hostname /etc/nipa/version; \
+    chmod 0644 /usr/lib/os-release /etc/system-release /etc/issue \
+        /etc/hostname /etc/nipa/version; \
+    chown -h root:root /etc/os-release; \
+    [ -L /etc/os-release ] && [ "$(readlink /etc/os-release)" = "/usr/lib/os-release" ]
+
 RUN chmod +x \
     /usr/local/bin/nipa \
     /usr/local/bin/nipa-usb-gadget.sh \
@@ -59,7 +97,5 @@ RUN useradd -m -s /bin/bash -G wheel nipa \
     && echo "nipa:nipa" | chpasswd
 
 RUN truncate -s 0 /etc/machine-id
-
-RUN echo "nipa" > /etc/hostname
 
 CMD ["/sbin/init"]
