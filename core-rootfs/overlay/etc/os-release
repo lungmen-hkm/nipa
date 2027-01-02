@@ -1,7 +1,8 @@
 NAME="Nipa"
-PRETTY_NAME="Nipa Alpha"
+PRETTY_NAME="Nipa 0.2.0"
 ID=nipa
 ID_LIKE=fedora
-VERSION_ID=0.1
+VERSION="0.2.0 (Architecture Edition)"
+VERSION_ID="0.2.0"
 ANSI_COLOR="38;2;163;230;53"
 HOME_URL="https://github.com/lungmen-hkm/nipa"

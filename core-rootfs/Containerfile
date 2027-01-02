@@ -8,6 +8,7 @@ LABEL org.opencontainers.image.licenses="GPL-3.0-or-later"
 RUN dnf install -y --setopt=install_weak_deps=False \
                    --setopt=tsflags=nodocs \
     systemd \
+    systemd-udev \
     systemd-resolved \
     zram-generator \
     dbus-daemon \
@@ -23,6 +24,10 @@ RUN dnf install -y --setopt=install_weak_deps=False \
     fuse-overlayfs \
     bash \
     coreutils \
+    grep \
+    sed \
+    gawk \
+    util-linux \
     sudo \
     procps-ng \
     btop \
@@ -36,13 +41,19 @@ RUN dnf install -y --setopt=install_weak_deps=False \
 
 COPY overlay/ /
 
-RUN chmod +x /usr/local/bin/nipa-usb-gadget.sh
+RUN chmod +x \
+    /usr/local/bin/nipa \
+    /usr/local/bin/nipa-usb-gadget.sh \
+    /usr/local/sbin/nipa-watchdog.sh \
+    /usr/local/sbin/nipa-powerd.sh
 
 RUN systemctl enable \
     sshd.service \
     NetworkManager.service \
     systemd-resolved.service \
-    nipa-usb-gadget.service
+    nipa-usb-gadget.service \
+    nipa-watchdog.service \
+    nipa-powerd.service
 
 RUN useradd -m -s /bin/bash -G wheel nipa \
     && echo "nipa:nipa" | chpasswd

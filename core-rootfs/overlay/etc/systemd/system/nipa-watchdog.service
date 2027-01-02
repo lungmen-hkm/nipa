@@ -1,0 +1,13 @@
+[Unit]
+Description=Nipa boot health check and Virtual A/B confirmation
+After=network-online.target sshd.service
+Wants=network-online.target
+ConditionPathExists=/usr/local/sbin/nipa-watchdog.sh
+
+[Service]
+Type=oneshot
+ExecStart=/bin/sh /usr/local/sbin/nipa-watchdog.sh
+RemainAfterExit=yes
+
+[Install]
+WantedBy=multi-user.target

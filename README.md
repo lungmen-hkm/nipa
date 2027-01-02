@@ -15,12 +15,23 @@ boot, and headless system administration.
 
 If you are trying to get a desktop experience using Linux on mobile devices, try [Nura](https://nura.eco) instead.
 
-## What does NIPA stand for?
+## What does Nipa stand for?
 
 Depends on the condition (and whether it boots):
 - **When it works:** **N**ative **I**mage for **P**ortable **A**RM64
 - **When it breaks:** **N**ot **I**nstalled **P**roperly, **A**gain
 - **When someone asks "is it stable?:** **N**ever **I**n **P**roduction, **A**migo
+
+## Architecture & CLI
+Nipa is an immutable, headless mainline appliance platform:
+- Immutable read-only rootfs (squashfs zstd / erofs) with a 128 MiB LZ4 zram overlayfs upper.
+- File-level Virtual A/B rootfs slots inside the userdata store, with boot-health auto-rollback.
+- Zero-config USB gadget identity (unique MAC/hostname/subnet + IPv6 link-local/mDNS).
+- `nipa-powerd` battery charge limiting and critical power safety.
+- Declarative zero-touch provisioning from `nipa.conf` (`nipa.conf.example`).
+- Custom `nipa` CLI: `nipa -a` shows the logo, version, device, maintainer and live system status; `nipa slot|power|status|info|health` manage the appliance.
+
+See [docs/architecture.md](docs/architecture.md) for the full implementation guide.
 
 ## Disclaimer
 

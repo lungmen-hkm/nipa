@@ -1,0 +1,19 @@
+# Nipa zero-touch build configuration
+# Usage: ./nipa-build xiaomi/whyred --config nipa.conf
+
+device: xiaomi-whyred
+hostname_prefix: nipa-node
+
+network:
+  usb_gadget: ncm          # ecm | ncm | rndis
+  wifi_ssid: "HomeLab_5G"
+  wifi_psk: "rahasia_jaringan"
+
+security:
+  ssh_authorized_keys:
+    - "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAI... user@laptop"
+  disable_password_auth: true
+
+power:
+  battery_max_percent: 60
+  battery_min_percent: 45

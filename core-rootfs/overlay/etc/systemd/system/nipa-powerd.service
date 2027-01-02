@@ -1,0 +1,13 @@
+[Unit]
+Description=Nipa battery charge limiting and power safety daemon
+After=local-fs.target
+ConditionPathExists=/usr/local/sbin/nipa-powerd.sh
+
+[Service]
+Type=simple
+ExecStart=/bin/sh /usr/local/sbin/nipa-powerd.sh
+Restart=always
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target

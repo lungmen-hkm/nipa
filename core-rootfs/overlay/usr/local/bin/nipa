@@ -1,0 +1,457 @@
+#!/usr/bin/env bash
+# Nipa command line interface
+# Part of Nipa (Native Image for Portable ARM64)
+
+export LC_ALL="${LC_ALL:-C.UTF-8}"
+
+VERSION_FILE="/etc/nipa/version"
+MAINTAINER_FILE="/etc/nipa/maintainer"
+LOGO_FILE="/etc/fastfetch/nipa.txt"
+POWER_CONF="/etc/nipa/power.conf"
+STORE_DIR="${NIPA_STORE_DIR:-/var/lib/nipa/store}"
+STATE_FILE="${NIPA_BOOT_STATE:-${STORE_DIR}/boot.state}"
+
+if [[ -t 1 && -z "${NO_COLOR:-}" ]]; then
+    G=$'\033[38;2;163;230;53m'
+    B=$'\033[1m'
+    D=$'\033[2m'
+    R=$'\033[0m'
+else
+    G=""; B=""; D=""; R=""
+fi
+
+read_value() {
+    local file="$1" fallback="${2:-}"
+    if [[ -r "$file" ]]; then
+        local v
+        v="$(head -n1 "$file" 2>/dev/null | tr -d '\r\n')"
+        [[ -n "$v" ]] && { printf '%s' "$v"; return; }
+    fi
+    printf '%s' "$fallback"
+}
+
+get_version() { read_value "$VERSION_FILE" "0.2.0"; }
+get_maintainer() { read_value "$MAINTAINER_FILE" "lungmen-hkm <luqmannurhakim684@gmail.com>"; }
+
+get_device() {
+    local d=""
+    for f in /proc/device-tree/model /sys/firmware/devicetree/base/model; do
+        if [[ -r "$f" ]]; then
+            d="$(tr -d '\0' < "$f" 2>/dev/null)"
+            [[ -n "$d" ]] && { printf '%s' "$d"; return; }
+        fi
+    done
+    d="$(read_value /etc/nipa/device "")"
+    [[ -n "$d" ]] || d="Generic ARM64"
+    printf '%s' "$d"
+}
+
+get_os_pretty() {
+    local v=""
+    if [[ -r /etc/os-release ]]; then
+        v="$(. /etc/os-release; printf '%s' "${PRETTY_NAME:-Nipa}")"
+    fi
+    printf '%s' "${v:-Nipa}"
+}
+
+get_uptime() {
+    local s d h m
+    s="$(cut -d. -f1 /proc/uptime 2>/dev/null || echo 0)"
+    d=$((s / 86400)); h=$(((s % 86400) / 3600)); m=$(((s % 3600) / 60))
+    if (( d > 0 )); then printf '%dd %dh %dm' "$d" "$h" "$m"
+    elif (( h > 0 )); then printf '%dh %dm' "$h" "$m"
+    else printf '%dm' "$m"; fi
+}
+
+get_short_id() {
+    local serial=""
+    if [[ -r /sys/devices/soc0/serial_number ]]; then
+        serial="$(sha256sum /sys/devices/soc0/serial_number 2>/dev/null | cut -c1-8)"
+    fi
+    if [[ -z "$serial" && -r /etc/machine-id ]]; then
+        serial="$(tr -d '\r\n' < /etc/machine-id | cut -c1-8)"
+    fi
+    if [[ -z "$serial" ]]; then
+        serial="$(uname -n | tr -cd '[:alnum:]-' | tail -c 8)"
+    fi
+    printf '%s' "${serial:-00000000}"
+}
+
+read_boot_state() {
+    ACTIVE_SLOT="a"; FALLBACK_SLOT="b"; BOOT_ATTEMPTS=0; MAX_ATTEMPTS=3
+    if [[ -r "$STATE_FILE" ]]; then
+        while IFS='=' read -r k v; do
+            v="${v%%#*}"; v="${v//[[:space:]]/}"
+            case "$k" in
+                active_slot) ACTIVE_SLOT="$v" ;;
+                fallback_slot) FALLBACK_SLOT="$v" ;;
+                boot_attempts) BOOT_ATTEMPTS="$v" ;;
+                max_attempts) MAX_ATTEMPTS="$v" ;;
+            esac
+        done < "$STATE_FILE"
+    fi
+}
+
+rootfs_summary() {
+    local fstype src lower upper used total avail
+    fstype="$(findmnt -n -o FSTYPE / 2>/dev/null || echo unknown)"
+    src="$(findmnt -n -o SOURCE / 2>/dev/null || echo unknown)"
+    if [[ "$fstype" == "overlay" ]]; then
+        lower="$(findmnt -n -o OPTIONS / 2>/dev/null | sed -n 's/.*lowerdir=\([^,]*\).*/\1/p')"
+        upper="$(findmnt -n -o OPTIONS / 2>/dev/null | sed -n 's/.*upperdir=\([^,]*\).*/\1/p')"
+        printf 'immutable %s + zram overlay (%s)' "$(basename "$lower" 2>/dev/null)" "$(dirname "$upper" 2>/dev/null)"
+    else
+        used="$(df -h / 2>/dev/null | awk 'NR==2{print $3}')"
+        total="$(df -h / 2>/dev/null | awk 'NR==2{print $2}')"
+        avail="$(df -h / 2>/dev/null | awk 'NR==2{print $4}')"
+        printf '%s %s (%s used, %s free)' "$fstype" "$src" "${used:-?}" "${avail:-?}"
+    fi
+}
+
+network_summary() {
+    command -v ip >/dev/null 2>&1 || { echo "none"; return; }
+    ip -4 -o addr show 2>/dev/null | awk '$2 != "lo" && $NF != "" {split($4,a,"/"); printf "%s %s  ", $2, a[1]}' | sed 's/  *$//'
+}
+
+power_summary() {
+    local bat="/sys/class/power_supply/battery"
+    [[ -d "$bat" ]] || { echo "no battery"; return; }
+    local cap status temp=""
+    cap="$(cat "$bat/capacity" 2>/dev/null || echo "?")"
+    status="$(cat "$bat/status" 2>/dev/null || echo "?")"
+    if [[ -r "$bat/temp" ]]; then
+        temp="$(cat "$bat/temp" 2>/dev/null)"
+        [[ -n "$temp" ]] && temp=" $((temp / 10)).$((temp % 10))C"
+    fi
+    printf '%s%% %s%s' "$cap" "$status" "$temp"
+}
+
+zram_summary() {
+    local z="/sys/block/zram0"
+    [[ -d "$z" ]] || { echo "disabled"; return; }
+    local disksize algo
+    disksize="$(cat "$z/disksize" 2>/dev/null || echo 0)"
+    algo="$(cat "$z/comp_algorithm" 2>/dev/null | sed -n 's/.*\[\([^]]*\)\].*/\1/p')"
+    [[ -n "$algo" ]] || algo="unknown"
+    printf '%sM %s' "$((disksize / 1024 / 1024))" "$algo"
+}
+
+build_info_lines() {
+    local version device maintainer host short_id kernel arch fstype slots power zram net
+    local os uptime rootfs
+    version="$(get_version)"
+    device="$(get_device)"
+    maintainer="$(get_maintainer)"
+    host="$(cat /proc/sys/kernel/hostname 2>/dev/null || hostname 2>/dev/null || echo nipa)"
+    short_id="$(get_short_id)"
+    kernel="$(uname -r)"
+    arch="$(uname -m)"
+    uptime="$(get_uptime)"
+    os="$(get_os_pretty)"
+    rootfs="$(rootfs_summary)"
+    read_boot_state
+    if [[ -r "$STATE_FILE" ]]; then
+        slots="${ACTIVE_SLOT} (fallback ${FALLBACK_SLOT}, attempts ${BOOT_ATTEMPTS}/${MAX_ATTEMPTS})"
+    else
+        slots="legacy ext4 (A/B not active)"
+    fi
+    net="$(network_summary)"
+    power="$(power_summary)"
+    zram="$(zram_summary)"
+
+    INFO=(
+"${B}${G}Nipa ${version}${R} ${D}• Native Image for Portable ARM64${R}"
+"${G}────────────────────────────────────────${R}"
+"${G}OS${R}          ${os}"
+"${G}Version${R}     ${version}"
+"${G}Device${R}      ${device}"
+"${G}Maintainer${R}  ${maintainer}"
+"${G}Kernel${R}      ${kernel} (${arch})"
+"${G}Host${R}        ${host} · ${short_id}"
+"${G}Uptime${R}      ${uptime}"
+"${G}Rootfs${R}      ${rootfs}"
+"${G}Slots${R}       ${slots}"
+"${G}Zram${R}        ${zram}"
+"${G}Network${R}     ${net:-none}"
+"${G}Power${R}       ${power}"
+"${D}${G}Design${R}${D}      immutable rootfs · zram overlay · virtual A/B · USB mesh${R}"
+    )
+}
+
+show_banner() {
+    build_info_lines
+    local -a logo=()
+    if [[ -r "$LOGO_FILE" ]]; then
+        mapfile -t logo < "$LOGO_FILE"
+    fi
+    if [[ ${#logo[@]} -eq 0 ]]; then
+        logo=("██████████  ███" "" "██████████  ███" "███    ███  ███" "███    ███  ███" "███    ███  ███" "███    ███  ███")
+    fi
+    local max="${#logo[@]}" i l r spaces pad
+    (( ${#INFO[@]} > max )) && max=${#INFO[@]}
+    for ((i=0; i<max; i++)); do
+        l="${logo[i]:-}"
+        r="${INFO[i]:-}"
+        if [[ -z "$l" ]]; then
+            spaces="               "
+        else
+            pad=$((15 - ${#l}))
+            (( pad < 0 )) && pad=0
+            printf -v spaces '%*s' "$pad" ''
+        fi
+        printf '%s%s%s%s  %s\n' "$G" "$l" "$R" "$spaces" "$r"
+    done
+}
+
+usage() {
+    cat <<EOF
+Nipa ${VERSION:-0.2.0} - Native Image for Portable ARM64
+
+Usage:
+  nipa --version | -v | -a | --about   Show logo, version, device and system banner
+  nipa status [--short]                Compact/full runtime status
+  nipa info <field>                    Print one field: version|device|maintainer|hostname|ip|slot|rootfs
+  nipa slot [status|set <a|b>|update <image>|rollback]
+                                       Manage file-level Virtual A/B rootfs slots
+  nipa power [status]                  Show battery and charge-limit state
+  nipa health                          Run boot health check and confirm good boot
+  nipa --help | -h                     Show this help
+
+Environment:
+  NIPA_STORE_DIR    Override store path (default /var/lib/nipa/store)
+  NIPA_BOOT_STATE   Override boot.state path
+  NO_COLOR=1        Disable ANSI colours
+EOF
+}
+
+require_root() {
+    if [[ "${EUID:-$(id -u)}" -ne 0 ]]; then
+        echo "nipa: this operation needs root (use sudo nipa $*)" >&2
+        exit 1
+    fi
+}
+
+slot_image_path() {
+    local slot="$1" ext
+    for ext in squashfs erofs; do
+        if [[ -f "${STORE_DIR}/nipa_${slot}.${ext}" ]]; then
+            printf '%s' "${STORE_DIR}/nipa_${slot}.${ext}"
+            return 0
+        fi
+    done
+    return 1
+}
+
+write_boot_state() {
+    local tmp="${STATE_FILE}.tmp"
+    mkdir -p "$(dirname "$STATE_FILE")" || return 1
+    if ! cat > "$tmp" <<EOF
+active_slot=${ACTIVE_SLOT}
+fallback_slot=${FALLBACK_SLOT}
+boot_attempts=${BOOT_ATTEMPTS}
+max_attempts=${MAX_ATTEMPTS}
+EOF
+    then
+        rm -f "$tmp"
+        return 1
+    fi
+    mv -f "$tmp" "$STATE_FILE" || return 1
+    sync
+    return 0
+}
+
+cmd_slot() {
+    read_boot_state
+    local action="${1:-status}"
+    case "$action" in
+        status|"")
+            echo "Nipa Virtual A/B slot state"
+            echo "  Store:          ${STORE_DIR}"
+            echo "  State file:     ${STATE_FILE}"
+            echo "  Active slot:    ${ACTIVE_SLOT}"
+            echo "  Fallback slot:  ${FALLBACK_SLOT}"
+            echo "  Boot attempts:  ${BOOT_ATTEMPTS}/${MAX_ATTEMPTS}"
+            for s in a b; do
+                if img="$(slot_image_path "$s")"; then
+                    printf '  Image %s:        %s (%s)\n' "$s" "$img" "$(du -h "$img" | cut -f1)"
+                else
+                    printf '  Image %s:        missing\n' "$s"
+                fi
+            done
+            ;;
+        set)
+            require_root slot "$action"
+            local slot="${2:-}"
+            [[ "$slot" == "a" || "$slot" == "b" ]] || { echo "nipa: slot must be a or b" >&2; exit 1; }
+            slot_image_path "$slot" >/dev/null || { echo "nipa: image for slot $slot not found in $STORE_DIR" >&2; exit 1; }
+            if [[ "$slot" != "$ACTIVE_SLOT" ]]; then
+                local old="$ACTIVE_SLOT"
+                ACTIVE_SLOT="$slot"; FALLBACK_SLOT="$old"; BOOT_ATTEMPTS=0
+                write_boot_state || { echo "nipa: failed to update boot.state" >&2; exit 1; }
+                echo "Active slot set to ${ACTIVE_SLOT} (fallback ${FALLBACK_SLOT}); reboot to apply."
+            else
+                echo "Slot ${slot} is already active."
+            fi
+            ;;
+        update)
+            require_root slot "$action"
+            local image="${2:-}"
+            [[ -f "$image" ]] || { echo "nipa: image not found: $image" >&2; exit 1; }
+            local ext="${image##*.}"
+            [[ "$ext" == "squashfs" || "$ext" == "erofs" ]] || { echo "nipa: image must be .squashfs or .erofs" >&2; exit 1; }
+            [[ -d "$STORE_DIR" ]] || { echo "nipa: store not mounted at $STORE_DIR" >&2; exit 1; }
+            local target_slot="a"
+            [[ "$ACTIVE_SLOT" == "a" ]] && target_slot="b"
+            local target="${STORE_DIR}/nipa_${target_slot}.${ext}"
+            echo "Installing update to ${target}..."
+            cp -f "$image" "${target}.new" || { echo "nipa: failed to copy update image" >&2; exit 1; }
+            mv -f "${target}.new" "$target" || { rm -f "${target}.new"; echo "nipa: failed to install update image" >&2; exit 1; }
+            local e
+            for e in squashfs erofs; do
+                if [[ "$e" != "$ext" ]]; then
+                    rm -f "${STORE_DIR}/nipa_${target_slot}.${e}"
+                fi
+            done
+            sync
+            local old="$ACTIVE_SLOT"
+            ACTIVE_SLOT="$target_slot"; FALLBACK_SLOT="$old"; BOOT_ATTEMPTS=0
+            write_boot_state || { echo "nipa: failed to update boot.state" >&2; exit 1; }
+            echo "Update staged in slot ${ACTIVE_SLOT} (fallback ${FALLBACK_SLOT}); reboot to apply."
+            ;;
+        rollback)
+            require_root slot "$action"
+            local old="$ACTIVE_SLOT"
+            ACTIVE_SLOT="$FALLBACK_SLOT"; FALLBACK_SLOT="$old"; BOOT_ATTEMPTS=0
+            slot_image_path "$ACTIVE_SLOT" >/dev/null || { echo "nipa: fallback image missing; state not changed" >&2; exit 1; }
+            write_boot_state || { echo "nipa: failed to update boot.state" >&2; exit 1; }
+            echo "Rolled back: active=${ACTIVE_SLOT} fallback=${FALLBACK_SLOT}"
+            ;;
+        *) echo "nipa: unknown slot action: $action" >&2; exit 1 ;;
+    esac
+}
+
+cmd_power() {
+    local bat="/sys/class/power_supply/battery"
+    local cap status temp max min crit
+    [[ -r "$POWER_CONF" ]] && . "$POWER_CONF"
+    max="${BATTERY_MAX_PERCENT:-60}"
+    min="${BATTERY_MIN_PERCENT:-45}"
+    crit="${BATTERY_CRITICAL_PERCENT:-10}"
+    if [[ ! -d "$bat" ]]; then
+        echo "Nipa power: no battery power supply found"
+        echo "Limits: stop at ${max}%, resume at ${min}%, critical ${crit}%"
+        return 0
+    fi
+    cap="$(cat "$bat/capacity" 2>/dev/null || echo '?')"
+    status="$(cat "$bat/status" 2>/dev/null || echo '?')"
+    temp="$(cat "$bat/temp" 2>/dev/null || echo '')"
+    case "$temp" in
+        ''|*[!0-9]*) temp="unknown" ;;
+        *) temp="$((temp / 10)).$((temp % 10)) C" ;;
+    esac
+    echo "Nipa battery"
+    echo "  Capacity:  ${cap}%"
+    echo "  Status:    ${status}"
+    echo "  Temp:      ${temp}"
+    echo "  Policy:    max ${max}% / resume ${min}% / critical shutdown ${crit}%"
+    if [[ -e "$bat/charge_behaviour" ]]; then
+        echo "  Control:   $(cat "$bat/charge_behaviour" 2>/dev/null)"
+    elif [[ -e "$bat/charge_control_limit" ]]; then
+        echo "  Control:   charge_control_limit=$(cat "$bat/charge_control_limit" 2>/dev/null)"
+    elif [[ -e "$bat/charge_control_end_threshold" ]]; then
+        echo "  Control:   end_threshold=$(cat "$bat/charge_control_end_threshold" 2>/dev/null)%"
+    else
+        echo "  Control:   driver does not expose charge limit"
+    fi
+}
+
+cmd_health() {
+    local ok=0 sshd_ok=0 net_ok=0
+    if systemctl is-active --quiet sshd 2>/dev/null; then sshd_ok=1; fi
+    if command -v ip >/dev/null 2>&1; then
+        if ip route show default 2>/dev/null | grep -q . || ip -o link show 2>/dev/null | awk '$2 != "lo:"' | grep -q 'state UP'; then
+            net_ok=1
+        fi
+    fi
+    [[ $sshd_ok -eq 1 && $net_ok -eq 1 ]] && ok=1
+    echo "sshd: $([[ $sshd_ok -eq 1 ]] && echo ok || echo down)"
+    echo "network: $([[ $net_ok -eq 1 ]] && echo ok || echo down)"
+    if [[ $ok -eq 1 && -r "$STATE_FILE" ]]; then
+        if [[ "${EUID:-$(id -u)}" -eq 0 ]]; then
+            read_boot_state; BOOT_ATTEMPTS=0
+            if write_boot_state; then
+                echo "boot.state: confirmed healthy (attempts reset)"
+            else
+                echo "boot.state: healthy, but failed to write confirmation" >&2
+                return 1
+            fi
+        else
+            echo "boot.state: healthy, but root required to confirm"
+        fi
+    else
+        echo "boot.state: $([[ -r "$STATE_FILE" ]] && echo unchanged || echo not present)"
+    fi
+    [[ $ok -eq 1 ]]
+}
+
+cmd_status() {
+    if [[ "${1:-}" == "--short" ]]; then
+        build_info_lines
+        printf '%s\n' "${INFO[@]}" | sed 's/\x1b\[[0-9;]*m//g'
+        return
+    fi
+    show_banner
+    echo
+    echo "${B}${G}Services${R}"
+    for svc in sshd NetworkManager nipa-watchdog nipa-powerd diag-router rmtfs tqftpserv nipa-radio; do
+        if systemctl list-unit-files "${svc}.service" >/dev/null 2>&1; then
+            state="$(systemctl is-active "${svc}.service" 2>/dev/null || true)"
+            printf '  %-18s %s\n' "$svc" "${state:-unknown}"
+        fi
+    done
+}
+
+cmd_info() {
+    case "${1:-}" in
+        version) echo "$(get_version)" ;;
+        device) echo "$(get_device)" ;;
+        maintainer) echo "$(get_maintainer)" ;;
+        hostname) cat /proc/sys/kernel/hostname 2>/dev/null || hostname ;;
+        ip) network_summary ;;
+        slot) read_boot_state; echo "$ACTIVE_SLOT" ;;
+        rootfs) rootfs_summary ;;
+        *) echo "nipa: unknown field: ${1:-}" >&2; exit 1 ;;
+    esac
+}
+
+case "${1:-}" in
+    --version|-v|-a|--about|--arch)
+        show_banner
+        ;;
+    "")
+        usage
+        ;;
+    status|-s)
+        shift; cmd_status "$@"
+        ;;
+    slot)
+        shift; cmd_slot "$@"
+        ;;
+    power)
+        shift; cmd_power "$@"
+        ;;
+    health)
+        cmd_health
+        ;;
+    info)
+        shift; cmd_info "$@"
+        ;;
+    help|-h|--help)
+        usage
+        ;;
+    *)
+        echo "nipa: unknown command: $1" >&2
+        usage >&2
+        exit 2
+        ;;
+esac
